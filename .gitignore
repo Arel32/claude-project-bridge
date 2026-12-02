@@ -1,0 +1,15 @@
+# Private: your secret and your folders
+config.json
+*.local.json
+
+# Runtime data (activity log, server log, card backups, mailbox if kept here)
+data/
+mailbox/
+*.log
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/

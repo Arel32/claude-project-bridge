@@ -1,0 +1,19 @@
+# systemd user service for Linux. Install:
+#   mkdir -p ~/.config/systemd/user
+#   cp scripts/project-bridge.service ~/.config/systemd/user/
+#   (edit the path below to where you cloned the repository)
+#   systemctl --user enable --now project-bridge
+#   loginctl enable-linger $USER     # keep it running when you are logged out
+
+[Unit]
+Description=Claude Project Bridge MCP server
+After=network-online.target
+
+[Service]
+WorkingDirectory=%h/claude-project-bridge
+ExecStart=/usr/bin/env python3 %h/claude-project-bridge/project_bridge.py
+Restart=on-failure
+RestartSec=30
+
+[Install]
+WantedBy=default.target

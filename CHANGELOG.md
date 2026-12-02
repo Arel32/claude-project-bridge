@@ -1,0 +1,20 @@
+# Changelog
+
+## 1.0.1 (2026-12-02)
+
+- `ask` now checks that the sender is a known project
+- Clearer code in project discovery and the inbox
+- How-to: a real way to check the server is running, the exact "Invalid Host header" error, time zone examples
+- README: test and license badges, a link to the Spanish guide, the full preferences text
+- Neutral example names in tests and config.example.json
+- Tested: the Windows task installer, on a real machine
+
+## 1.0.0 (2026-12-02)
+
+First public release.
+
+- Eight MCP tools: list_projects, read_card, search_project, read_file, update_card, ask, inbox, reply
+- Projects defined in config.json, plus automatic discovery of Claude Code projects
+- Markdown mailbox with reply instructions inside every message
+- Secret URL, host checks, folder jail, card backups, content-free activity log
+- Windows task and systemd service scripts; how-to in English and Spanish
