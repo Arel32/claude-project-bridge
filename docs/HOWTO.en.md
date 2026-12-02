@@ -82,7 +82,9 @@ Try it in a project: *"List my projects with the My Projects connector."*
 
 ## 8. Make it automatic
 
-Add this to your **personal preferences** in claude.ai (in Settings) so you don't have to name the connector every time:
+**Recommended: install the skill.** Zip the `skill/project-bridge` folder and upload it in claude.ai under **Settings → Capabilities → Skills**. It teaches every project the order to follow, gives all cards the same shape, and covers what to do when your computer is off.
+
+If you'd rather not use a skill, add this to your **personal preferences** in claude.ai (in Settings) so you don't have to name the connector every time:
 
 > When I say another project has some information, or a fact lives in another project, use the "My Projects" connector to get it yourself without asking me: read_card first, then search_project, and if it isn't there, ask (it stays in the mailbox). At the start of a conversation, call inbox with this project's name and answer what is waiting. When you save something important or finish a task, refresh this project's card with update_card.
 

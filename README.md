@@ -72,7 +72,10 @@ The full step-by-step guide is in **[docs/HOWTO.en.md](docs/HOWTO.en.md)**, and 
 
 ## Make it automatic
 
-Add this to your personal preferences in claude.ai (in Settings), and you won't have to name the connector again:
+**Best option: install the skill.** The [`skill/project-bridge`](skill/project-bridge/SKILL.md) folder is a Claude skill that teaches every project how to use the bridge: card first, then search, then the mailbox, a shared template for cards, and what to do when your computer is off. Zip the `project-bridge` folder and upload it in claude.ai under **Settings → Capabilities → Skills**.
+
+**Or the quick way:**
+add this to your personal preferences in claude.ai (in Settings), and you won't have to name the connector again:
 
 > When I say another project has some information, or a fact lives in another project, use the "My Projects" connector to get it yourself without asking me: read_card first, then search_project, and if it isn't there, ask (it stays in the mailbox). At the start of a conversation, call inbox with this project's name and answer what is waiting. When you save something important or finish a task, refresh this project's card with update_card.
 

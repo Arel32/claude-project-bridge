@@ -28,7 +28,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-__version__ = "1.0.2"
+__version__ = "1.1.0"
 
 HERE = Path(__file__).resolve().parent
 TEXT_EXTENSIONS = {".md", ".txt", ".json", ".csv", ".html", ".css", ".js", ".py", ".tsx", ".ts", ".yaml", ".yml"}

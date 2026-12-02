@@ -82,7 +82,9 @@ Probalo desde un proyecto: *"Listá mis proyectos con el conector Mis proyectos.
 
 ## 8. Que sea automático
 
-Agregá esto en tus **preferencias personales** de claude.ai (en Configuración), así no tenés que nombrar el conector cada vez:
+**Lo recomendado: instalar el skill.** Comprimí la carpeta `skill/project-bridge` en un zip y subilo en claude.ai, en **Configuración → Capacidades → Skills**. Les enseña a todos los proyectos el orden a seguir, les da a todas las fichas la misma forma y cubre qué hacer si tu computadora está apagada. (El skill está en inglés; Claude lo aplica igual si le hablás en castellano.)
+
+Si preferís no usar un skill, agregá esto en tus **preferencias personales** de claude.ai (en Configuración), así no tenés que nombrar el conector cada vez:
 
 > Cuando te diga que otro proyecto tiene una información, o un dato vive en otro proyecto, usá el conector "Mis proyectos" para buscarlo vos sin pedirme nada: primero read_card, después search_project, y si no está, ask (queda en el buzón). Al empezar una charla, llamá a inbox con el nombre de este proyecto y contestá lo pendiente. Cuando guardes algo importante o cierres una tarea, actualizá la ficha de este proyecto con update_card.
 

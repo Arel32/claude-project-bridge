@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.1.0 (2026-12-02)
+
+- New: a Claude skill (`skill/project-bridge`) that teaches every project how to use the bridge, with a shared card template and a fallback for when the computer is off
+- README and how-to: install the skill as the recommended way to make it automatic
+
 ## 1.0.2 (2026-12-02)
 
 - Claude Code chats are now searched in full, not just their last 2.5 MB, so old facts in long chats are found again
