@@ -88,6 +88,31 @@ class BridgeTest(unittest.TestCase):
         self.assertIn("template v2", self.bridge.search_project("my-app", "invoice generator template"))
         self.assertIn("staging", self.bridge.search_project("my-app", "deploy staging production"))
 
+    def chat_file(self):
+        return next((self.root / "claude-home" / "projects").glob("*/chat.jsonl"))
+
+    def test_search_finds_old_facts_in_long_chats(self):
+        chat = self.chat_file()
+        filler = json.dumps({"type": "assistant", "message": {"content": [
+            {"type": "tool_result", "content": "x" * 5000}]}}) + "\n"
+        with chat.open("a", encoding="utf-8") as f:
+            f.write(filler * 700)  # ~3.5 MB of tool output after the fact
+        self.assertGreater(chat.stat().st_size, 3_000_000)
+        self.assertIn("template v2", self.bridge.search_project("my-app", "invoice generator template"))
+
+    def test_growing_chat_is_read_incrementally(self):
+        chat = self.chat_file()
+        self.bridge.search_project("my-app", "invoice generator template")  # first full read
+        line = {"type": "assistant", "message": {"content": [
+            {"type": "text", "text": "The release train leaves on Thursdays."}]}}
+        with chat.open("a", encoding="utf-8") as f:
+            f.write(json.dumps(line) + "\n")
+            f.write('{"type": "user", "message": {"content": "half-written')  # no newline yet
+        out = self.bridge.search_project("my-app", "release train thursdays")
+        self.assertIn("Thursdays", out)
+        self.assertNotIn("half-written", out)
+        self.assertIn("template v2", self.bridge.search_project("my-app", "invoice generator template"))
+
     def test_search_nothing(self):
         self.assertIn("Nothing about that", self.bridge.search_project("Bike shop", "quantum spaceship telescope"))
 

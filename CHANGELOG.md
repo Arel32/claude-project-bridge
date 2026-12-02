@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.0.2 (2026-12-02)
+
+- Claude Code chats are now searched in full, not just their last 2.5 MB, so old facts in long chats are found again
+- Each chat is parsed once and then only its new lines, so searches stay fast (about 0.1 s on a real 8 MB chat)
+- Project discovery reads the start of a chat, so projects whose chats end in long tool output are no longer missed
+
 ## 1.0.1 (2026-12-02)
 
 - `ask` now checks that the sender is a known project

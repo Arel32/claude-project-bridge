@@ -28,12 +28,11 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-__version__ = "1.0.1"
+__version__ = "1.0.2"
 
 HERE = Path(__file__).resolve().parent
 TEXT_EXTENSIONS = {".md", ".txt", ".json", ".csv", ".html", ".css", ".js", ".py", ".tsx", ".ts", ".yaml", ".yml"}
 MAX_FILE = 400_000          # bytes read from a normal file
-MAX_TRANSCRIPT = 2_500_000  # bytes read from the end of a Claude Code transcript
 CHUNK = 900                 # characters per search fragment
 RESULTS = 8                 # fragments returned per search
 
@@ -275,6 +274,30 @@ class Bridge:
     def __init__(self, config: Config):
         self.c = config
         self.zone = timezone(timedelta(hours=config.utc_offset_hours))
+        # Claude Code transcripts only grow, so each one is parsed once and then only its new lines.
+        # path -> (bytes already parsed, fragments found so far)
+        self._chats: dict[Path, tuple[int, list[dict]]] = {}
+
+    def chat_chunks(self, path: Path) -> list[dict]:
+        """Every user/Claude message of a whole transcript, parsed incrementally and kept in memory."""
+        try:
+            size = path.stat().st_size
+        except OSError:
+            return []
+        done, found = self._chats.get(path, (0, []))
+        if size < done:  # the file was replaced or rewritten: start over
+            done, found = 0, []
+        if size > done:
+            try:
+                with path.open("rb") as f:
+                    f.seek(done)
+                    data = f.read(size - done)
+            except OSError:
+                return found
+            end = data.rfind(b"\n") + 1  # leave a half-written last line for next time
+            found = found + transcript_chunks(data[:end].decode("utf-8", errors="replace"), "Claude Code chat")
+            self._chats[path] = (done + end, found)
+        return found
 
     # ---- bookkeeping
 
@@ -302,8 +325,13 @@ class Bridge:
             chats = sorted(d.glob("*.jsonl"), key=lambda p: p.stat().st_mtime, reverse=True) if d.is_dir() else []
             if not chats:
                 continue
-            # Every transcript line records the working folder ("cwd") of that project.
-            m = re.search(r'"cwd"\s*:\s*"((?:[^"\\]|\\.)*)"', read_text(chats[0], 200_000))
+            # The first lines of a transcript record the working folder ("cwd") of that project.
+            try:
+                with chats[0].open("rb") as f:
+                    head = f.read(200_000).decode("utf-8", errors="replace")
+            except OSError:
+                continue
+            m = re.search(r'"cwd"\s*:\s*"((?:[^"\\]|\\.)*)"', head)
             if m:
                 cwd = Path(json.loads(f'"{m.group(1)}"'))
                 found.append(Project(name=cwd.name or str(cwd), claude_code_folder=cwd, card_editable=False))
@@ -350,7 +378,7 @@ class Bridge:
             if base.is_dir():
                 recent = sorted(base.glob("*.jsonl"), key=lambda f: f.stat().st_mtime, reverse=True)
                 for f in recent[: self.c.transcripts_per_project]:
-                    found += transcript_chunks(read_text(f, MAX_TRANSCRIPT), "Claude Code chat")
+                    found += self.chat_chunks(f)
         return found
 
     # ---- tools: reading
