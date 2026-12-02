@@ -18,6 +18,8 @@ Use the connector in this order, and stop as soon as you have the answer:
 3. `search_project(project, question)`: keyword search across its folder, extra folders and, for Claude Code projects, its memory and chats. Use specific words ("lamp margin 2026", not "how much do we make").
 4. `ask(sender=<this project>, to=<project>, question=...)`: when the answer isn't anywhere. Make the question self-contained. Carry on with what you can and tell the user in one line that the question is waiting.
 
+**Before asking the user for a fact, look for it yourself.** If something is missing to finish the job (a cost, a price, a rule), run `search_project` on the projects that could have it, including a notes or vault project, even if the user didn't name them. Only if it isn't anywhere, ask the user, and say where you looked.
+
 Project names are matched loosely. If unsure, call `list_projects`.
 
 When you use the fact, say briefly where it came from ("according to the Pricing card…"). If it looks outdated or contradicts another source, flag it with "?".
@@ -68,5 +70,5 @@ Never edit or delete mailbox files. If there's no other way in, tell the user in
 
 ## Don'ts
 - Don't ask the user for permission to consult another project: setting up the bridge already gave it.
-- Don't ask them to check, copy or paste anything you can get yourself.
+- Don't ask them to check, copy or paste anything you can get yourself, or for a fact that lives in another project.
 - Don't write another project's card: each project keeps its own.
