@@ -36,6 +36,14 @@ flowchart LR
 
 Claude projects are isolated by design. Usually that's what you want, but not when they're all yours and all about the same business. Syncing a shared knowledge base through cloud drives works, but it's slow. Copy-pasting works too, but then you have to babysit it. The bridge lets the projects look things up in each other directly. It runs in the background, and once it's set up you don't really notice it's there.
 
+## New projects show up on their own
+
+Point `projects_roots` at the folder that holds your project folders and every subfolder becomes a project (folders starting with `_` or `.` are skipped). A project that doesn't exist yet gets its folder the first time it updates its card or asks something.
+
+```json
+"projects_roots": [{ "folder": "~/ProjectBridge", "card": "_card.md" }]
+```
+
 ## Tools
 
 | Tool | What it does |
@@ -86,7 +94,7 @@ add this to your personal preferences in claude.ai (in Settings), and you won't 
 
 A claude.ai project only works while one of its chats is open, so normally a question waits in the mailbox until you open the project it was sent to. If you ask all your projects something at once, you end up opening each one just to say "check your inbox".
 
-Turn on `auto_answer` in `config.json` and the bridge answers on its own. About 10 seconds after a question (or a follow-up) arrives, it runs [Claude Code](https://docs.claude.com/en/docs/claude-code/overview) in print mode as the receiving project. That run can only use the bridge's reading tools on that project (card, search, files) and nothing else on your computer. If it finds the answer, it replies in the thread, marked as automatic. If it doesn't, it leaves a note and the question stays open for when you open the project.
+Turn on `auto_answer` in `config.json` and the bridge answers on its own. About 10 seconds after a question (or a follow-up) arrives, it runs [Claude Code](https://docs.claude.com/en/docs/claude-code/overview) in print mode as the receiving project. That run can only read that one project (card, search, files): the bridge refuses it every other project and every writing tool, and nothing else on your computer is available to it. Nothing runs in the background; it only fires when a question arrives. If it finds the answer, it replies in the thread, marked as automatic. If it doesn't, it leaves a note and the question stays open for when you open the project.
 
 ```json
 "auto_answer": { "enabled": true, "model": "sonnet" }

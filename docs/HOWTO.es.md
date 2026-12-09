@@ -42,6 +42,7 @@ Cada elemento de `"projects"` es un proyecto que tus proyectos de Claude van a p
 
 Otras opciones:
 
+- `"projects_roots"`: carpetas donde **cada subcarpeta es un proyecto**, con el nombre de la subcarpeta. Así un proyecto nuevo aparece solo, sin tocar la configuración. Ejemplo: `"projects_roots": [{"folder": "D:/Sincro", "card": "_ficha.md"}]`. Las subcarpetas que empiezan con `_` o `.` no cuentan (sirve para el buzón). Además, si un proyecto que todavía no existe actualiza su ficha o hace una pregunta, se le crea su carpeta en la primera de estas carpetas y queda en la lista.
 - `"discover_claude_code": true` suma solos todos los proyectos de Claude Code de esta computadora, con el nombre de su carpeta.
 - `"mailbox"` es la carpeta del buzón de preguntas y respuestas. Si la ponés dentro de Google Drive o Dropbox, tus proyectos también pueden llegar al buzón con esos conectores.
 - `"mailbox_hint"` es una aclaración opcional que se suma a las instrucciones de respuesta de cada mensaje, por ejemplo `"Drive: Mi PC/Compartido/buzon"`.
@@ -98,7 +99,7 @@ Si tenés [Claude Code](https://docs.claude.com/es/docs/claude-code/overview) in
 "auto_answer": { "enabled": true, "model": "sonnet", "label": "Respuesta automática, armada con la ficha y los archivos de este proyecto." }
 ```
 
-Unos 10 segundos después de que llega una pregunta, el servidor corre Claude Code como el proyecto destinatario. Solo puede usar las herramientas de lectura del conector sobre ese proyecto (ficha, búsqueda, archivos): nada de consola, ni editar archivos, ni web. Si encuentra la respuesta, la escribe en el hilo marcada como automática. Si no, deja una nota y la pregunta queda abierta para cuando abras el proyecto; `pending` te las lista todas juntas.
+Solo se dispara cuando un proyecto hace una pregunta o un seguimiento: no hay nada revisando en segundo plano. Unos 10 segundos después, el servidor corre Claude Code como el proyecto destinatario, y solo ese: el conector le rechaza cualquier lectura de otro proyecto, la lista de proyectos y las herramientas que escriben. Puede leer la ficha, buscar y abrir archivos de ese proyecto: nada de consola, ni editar archivos, ni web. Si encuentra la respuesta, la escribe en el hilo marcada como automática. Si no, deja una nota y la pregunta queda abierta para cuando abras el proyecto; `pending` te las lista todas juntas.
 
 Cada respuesta es una corrida corta de Claude Code y gasta cupo de tu plan como cualquier otra consulta. En `data/activity.log` queda anotado cuántos pasos y tokens usó cada una. Otras opciones: `delay_seconds` (espera antes de contestar, 10 por defecto), `timeout_seconds` (300), `max_parallel` (cuántas a la vez, 2), `max_per_thread` (intentos por hilo, 3) y `command` (la ruta a Claude Code si no está en el PATH).
 

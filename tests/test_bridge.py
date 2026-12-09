@@ -258,5 +258,46 @@ class BridgeTest(unittest.TestCase):
         self.assertFalse(any(p.name == "auto-answer" for p in b.discovered()))
 
 
+    # ---- projects roots and scoped automatic answers
+
+    def roots_bridge(self):
+        root = self.root / "synced"
+        (root / "Web shop").mkdir(parents=True)
+        (root / "Web shop" / "_ficha.md").write_text("Web shop card\n", encoding="utf-8")
+        (root / "_mailbox").mkdir()
+        cfg = json.loads((self.root / "config.json").read_text(encoding="utf-8"))
+        cfg["projects_roots"] = [{"folder": str(root), "card": "_ficha.md"}]
+        (self.root / "roots.json").write_text(json.dumps(cfg), encoding="utf-8")
+        return pb.Bridge(pb.load_config(self.root / "roots.json")), root
+
+    def test_projects_root_lists_new_folders(self):
+        b, root = self.roots_bridge()
+        names = b.list_projects()
+        self.assertIn("Web shop (has card)", names)
+        self.assertNotIn("_mailbox", names)
+        (root / "Brand new").mkdir()
+        self.assertIn("Brand new", b.list_projects())
+
+    def test_new_project_registers_itself(self):
+        b, root = self.roots_bridge()
+        b.update_card("Recipe book", "# Recipe book card")
+        self.assertTrue((root / "Recipe book" / "_ficha.md").is_file())
+        self.assertIn("Recipe book (has card)", b.list_projects())
+        b.ask("Photo studio", "Bike shop", "Price?")
+        self.assertTrue((root / "Photo studio").is_dir())
+        with self.assertRaises(ValueError):  # without a projects root nothing is created
+            self.bridge.update_card("Nobody", "x")
+
+    def test_scope_limits_an_automatic_answer_to_its_project(self):
+        self.assertIsNone(self.bridge.scope({}))
+        self.bridge._scopes["tok"] = "Bike shop"
+        self.assertEqual(self.bridge.scope({"x-bridge-scope": "tok"}), "Bike shop")
+        self.bridge.check_scope("Bike shop", "bike shop")
+        with self.assertRaises(ValueError):
+            self.bridge.check_scope("Bike shop", "Garden blog")
+        with self.assertRaises(ValueError):
+            self.bridge.scope({"x-bridge-scope": "ended"})
+
+
 if __name__ == "__main__":
     unittest.main()

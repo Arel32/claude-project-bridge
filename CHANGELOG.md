@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.3.0 (2026-12-09)
+
+- New: `projects_roots`. Every subfolder of these folders is a project, so new projects show up without editing the config. A project that doesn't exist yet gets its folder when it first updates its card or asks something
+- Automatic answers can only read the project they answer for: each run gets a one-time token, and the bridge refuses it other projects, the project list and every writing tool
+
 ## 1.2.0 (2026-12-09)
 
 - New: automatic answers. With `auto_answer` on, about 10 seconds after a question or follow-up arrives the bridge runs Claude Code in print mode as the receiving project, with read-only bridge tools on that project, and writes the answer in the thread (marked as automatic). If it can't find the answer, it leaves a note and the question stays open. Off by default; logs turns and tokens per run

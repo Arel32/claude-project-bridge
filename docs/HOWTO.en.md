@@ -42,6 +42,7 @@ Each entry in `"projects"` is one project your Claude projects can consult:
 
 Other settings:
 
+- `"projects_roots"`: folders where **every subfolder is a project**, named after the subfolder, so a new project shows up without touching the config. Example: `"projects_roots": [{"folder": "~/Synced", "card": "_card.md"}]`. Subfolders starting with `_` or `.` are skipped (handy for the mailbox). And if a project that doesn't exist yet updates its card or asks something, its folder is created in the first of these folders and it joins the list.
 - `"discover_claude_code": true` adds every Claude Code project on this computer automatically, named after its working folder.
 - `"mailbox"` is the folder where questions and answers are kept. If you put it inside Google Drive or Dropbox, your projects can also reach it through those connectors.
 - `"mailbox_hint"` is an optional note added to each message's reply instructions, for example `"Drive: My PC/Shared/mailbox"`.
@@ -98,7 +99,7 @@ If [Claude Code](https://docs.claude.com/en/docs/claude-code/overview) is instal
 "auto_answer": { "enabled": true, "model": "sonnet" }
 ```
 
-About 10 seconds after a question arrives, the server runs Claude Code as the receiving project. It can only use the bridge's reading tools on that project (card, search, files): no shell, no file editing, no web. If it finds the answer, it writes it in the thread, marked as automatic. If not, it leaves a note and the question stays open for when you open the project; `pending` lists all of them.
+It only fires when a project asks a question or a follow-up: nothing runs in the background. About 10 seconds later, the server runs Claude Code as the receiving project, and only that one: the bridge refuses it any read of another project, the project list and every writing tool. It can read that project's card, search it and open its files: no shell, no file editing, no web. If it finds the answer, it writes it in the thread, marked as automatic. If not, it leaves a note and the question stays open for when you open the project; `pending` lists all of them.
 
 Each answer is one short Claude Code run and counts against your plan like any other request. `data/activity.log` records the turns and tokens of every run. Other options: `delay_seconds` (wait before answering, default 10), `timeout_seconds` (300), `max_parallel` (how many at once, 2), `max_per_thread` (attempts per thread, 3), `label` (the line added to automatic answers) and `command` (the path to Claude Code if it isn't on your PATH).
 
