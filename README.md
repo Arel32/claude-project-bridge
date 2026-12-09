@@ -13,7 +13,7 @@ Claude Project Bridge removes the messenger. It's a small MCP server that runs o
 
 - **read another project's card**: a short page with what it is, its status, key facts and where everything is
 - **search what another project already knows**: its files, its notes, and even the memory and recent chats of your Claude Code projects
-- **leave a question in a shared mailbox** when the answer isn't written down anywhere, so the other project answers it the next time it's open
+- **leave a question in a shared mailbox** when the answer isn't written down anywhere, so the other project answers it the next time it's open, or within a minute if you turn on automatic answers
 
 So from inside your *Website* project you can just say *"Pricing has that, go get it"*, and Claude does it. You don't copy anything, and you don't have to wait for some slow sync to catch up.
 
@@ -48,6 +48,9 @@ Claude projects are isolated by design. Usually that's what you want, but not wh
 | `ask(sender, to, question)` | Leaves a question in the mailbox |
 | `inbox(project)` | Shows the threads waiting for you and the ones waiting for someone else |
 | `reply(thread, sender, text, close)` | Answers a question, asks a follow-up, or closes a thread |
+| `pending()` | Lists every thread, across all projects, that is still waiting for an answer |
+
+`ask`, `reply` and `update_card` also remind a project when questions are waiting for it, so it answers them even if you opened it for something else.
 
 The mailbox is plain markdown, one file per message. Every message ends with instructions on how to reply. That way even a Claude that doesn't have the connector can answer it by creating a file. If you keep the mailbox in a synced folder (Google Drive, Dropbox, OneDrive), projects can also use it through those connectors.
 
@@ -79,6 +82,18 @@ add this to your personal preferences in claude.ai (in Settings), and you won't 
 
 > When I say another project has some information, or a fact lives in another project, use the "My Projects" connector to get it yourself without asking me: read_card first, then search_project, and if it isn't there, ask (it stays in the mailbox). At the start of a conversation, call inbox with this project's name and answer what is waiting. When you save something important or finish a task, refresh this project's card with update_card.
 
+## Automatic answers (optional)
+
+A claude.ai project only works while one of its chats is open, so normally a question waits in the mailbox until you open the project it was sent to. If you ask all your projects something at once, you end up opening each one just to say "check your inbox".
+
+Turn on `auto_answer` in `config.json` and the bridge answers on its own. About 10 seconds after a question (or a follow-up) arrives, it runs [Claude Code](https://docs.claude.com/en/docs/claude-code/overview) in print mode as the receiving project. That run can only use the bridge's reading tools on that project (card, search, files) and nothing else on your computer. If it finds the answer, it replies in the thread, marked as automatic. If it doesn't, it leaves a note and the question stays open for when you open the project.
+
+```json
+"auto_answer": { "enabled": true, "model": "sonnet" }
+```
+
+You need Claude Code installed and logged in on the same computer. Each answer is one short run, which counts against your Claude plan (or your API key) like any other Claude Code request. `data/activity.log` records the turns and tokens of every run, so you can see what it costs. What a project only knows inside its claude.ai chats, and not in its card or folder, can't be read from outside: those questions still wait for you, and `pending()` lists them.
+
 ## Security, in short
 
 - The server only listens on `127.0.0.1`. The tunnel is the only door in.
@@ -86,6 +101,7 @@ add this to your personal preferences in claude.ai (in Settings), and you won't 
 - It can only read the folders you list in `config.json`. Paths that try to leave those folders are rejected.
 - It never deletes anything. Cards get backed up before they're replaced, and mailbox files are never edited.
 - It logs what tool was called and when, but never what was in the request.
+- Automatic answers (off by default) run Claude Code with only the bridge's reading tools: no shell, no file editing, no web.
 
 Anyone who has your URL can read the folders you configured, so treat the URL like a password and leave folders with credentials out of the config. More in [SECURITY.md](SECURITY.md).
 

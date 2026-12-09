@@ -22,13 +22,17 @@ import os
 import random
 import re
 import secrets
+import shutil
+import subprocess
 import sys
+import threading
+import time
 import unicodedata
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-__version__ = "1.1.0"
+__version__ = "1.2.0"
 
 HERE = Path(__file__).resolve().parent
 TEXT_EXTENSIONS = {".md", ".txt", ".json", ".csv", ".html", ".css", ".js", ".py", ".tsx", ".ts", ".yaml", ".yml"}
@@ -211,6 +215,21 @@ class Project:
 
 
 @dataclass
+class AutoAnswer:
+    """Answer mailbox questions on their own: a few seconds after a question arrives, the bridge runs
+    Claude Code in print mode as the receiving project, with read-only access to that project."""
+    enabled: bool = False
+    command: str = "claude"          # the Claude Code command, or its full path
+    model: str = "sonnet"
+    delay_seconds: float = 10
+    timeout_seconds: float = 300
+    max_turns: int = 12
+    max_parallel: int = 2
+    max_per_thread: int = 3          # automatic answers per thread, so two bots never loop
+    label: str = "Automatic answer, written from this project's card and files."
+
+
+@dataclass
 class Config:
     secret: str
     port: int = 8790
@@ -224,6 +243,7 @@ class Config:
     transcripts_per_project: int = 3
     data_dir: Path = HERE / "data"
     projects: list[Project] = field(default_factory=list)
+    auto_answer: AutoAnswer = field(default_factory=AutoAnswer)
 
 
 def load_config(path: Path) -> Config:
@@ -250,6 +270,19 @@ def load_config(path: Path) -> Config:
             extra_folders=[where(x, None) for x in item.get("extra_folders", [])],
             claude_code_folder=where(item.get("claude_code_folder"), None),
         ))
+    a = raw.get("auto_answer") or {}
+    defaults = AutoAnswer()
+    auto = AutoAnswer(
+        enabled=bool(a.get("enabled", False)),
+        command=str(a.get("command", defaults.command)),
+        model=str(a.get("model", defaults.model)),
+        delay_seconds=float(a.get("delay_seconds", defaults.delay_seconds)),
+        timeout_seconds=float(a.get("timeout_seconds", defaults.timeout_seconds)),
+        max_turns=int(a.get("max_turns", defaults.max_turns)),
+        max_parallel=max(1, int(a.get("max_parallel", defaults.max_parallel))),
+        max_per_thread=int(a.get("max_per_thread", defaults.max_per_thread)),
+        label=str(a.get("label", defaults.label)),
+    )
     return Config(
         secret=secret,
         port=int(raw.get("port", 8790)),
@@ -263,6 +296,7 @@ def load_config(path: Path) -> Config:
         transcripts_per_project=int(raw.get("transcripts_per_project", 3)),
         data_dir=where(raw.get("data_dir"), base / "data"),
         projects=projects,
+        auto_answer=auto,
     )
 
 
@@ -277,6 +311,10 @@ class Bridge:
         # Claude Code transcripts only grow, so each one is parsed once and then only its new lines.
         # path -> (bytes already parsed, fragments found so far)
         self._chats: dict[Path, tuple[int, list[dict]]] = {}
+        self._slots = threading.Semaphore(config.auto_answer.max_parallel)
+        self._busy: set[str] = set()       # threads being answered right now
+        self._lock = threading.Lock()
+        self._flags: set[str] | None = None  # options this Claude Code version understands
 
     def chat_chunks(self, path: Path) -> list[dict]:
         """Every user/Claude message of a whole transcript, parsed incrementally and kept in memory."""
@@ -334,6 +372,8 @@ class Bridge:
             m = re.search(r'"cwd"\s*:\s*"((?:[^"\\]|\\.)*)"', head)
             if m:
                 cwd = Path(json.loads(f'"{m.group(1)}"'))
+                if self.responder_dir() in (cwd, *cwd.parents):
+                    continue  # chats of the automatic answerer itself
                 found.append(Project(name=cwd.name or str(cwd), claude_code_folder=cwd, card_editable=False))
         return found
 
@@ -509,13 +549,44 @@ class Bridge:
         first = messages[0]
         return first["to"] if slug(first["from"]) == slug(me) else first["from"]
 
+    def waiting(self, project: str) -> list[str]:
+        """Threads where it is this project's turn to write."""
+        me = self.find(project).name
+        return [t for t, msgs in self.threads().items() if self.status(msgs, me) == "your turn"]
+
+    def reminder(self, project: str) -> str:
+        """A line added to tool results so a project notices questions waiting for it."""
+        try:
+            n = len(self.waiting(project))
+        except ValueError:
+            return ""
+        if not n:
+            return ""
+        return (f'\n\n📬 "{self.find(project).name}" has {n} mailbox thread(s) waiting for its answer. '
+                "Call inbox with this project's name and reply.")
+
+    def pending(self) -> str:
+        """Every thread, across all projects, that is waiting for someone's answer."""
+        rows = []
+        for tid, messages in sorted(self.threads().items()):
+            talk = [m for m in messages if m["type"] != "note"] or messages
+            last = talk[-1]
+            if last["type"] == "close":
+                continue
+            rows.append(f'- Thread {tid}: {last["to"]} has to answer {last["from"]} '
+                        f'({last["type"]}, {last["date"][:16]})')
+        return "\n".join(rows) or "Nothing pending: every thread is answered or closed."
+
     def ask(self, sender: str, to: str, question: str) -> str:
         sender = self.find(sender).name
         target = self.find(to)
         thread = f"{datetime.now(self.zone):%Y%m%d-%H%M}-{random.randint(0, 0xffff):04x}"
         self.write(thread, 1, "question", sender, target.name, question)
         self.log(f"ask {sender} -> {target.name}")
-        return f'Question left for "{target.name}" (thread {thread}). Check inbox later for the answer.'
+        auto = self.schedule_answer(thread)
+        later = (f' "{target.name}" will try to answer on its own in about a minute; check inbox then.'
+                 if auto else " Check inbox later for the answer.")
+        return f'Question left for "{target.name}" (thread {thread}).' + later
 
     def inbox(self, project: str) -> str:
         me = self.find(project).name
@@ -528,9 +599,9 @@ class Bridge:
                 closed += 1
                 if closed > 5:  # show only the 5 most recent closed threads
                     continue
-            talk = [m for m in messages if m["type"] != "note"]
+            shown = [m for m in messages if m["type"] != "note" or m["text"].startswith("[auto-answer]")]
             out.append(f"Thread {tid} · with {self.other(messages, me)} · {state}\n" + "\n".join(
-                f'  {m["n"]}. {m["type"]} from {m["from"]}: {m["text"][:1500]}' for m in talk))
+                f'  {m["n"]}. {m["type"]} from {m["from"]}: {m["text"][:1500]}' for m in shown))
         return "\n\n".join(out[:15]) or f'The mailbox of "{me}" is empty.'
 
     def reply(self, thread: str, sender: str, text: str, close: bool = False) -> str:
@@ -544,7 +615,157 @@ class Bridge:
         kind = "close" if close else ("answer" if slug(messages[0]["to"]) == slug(me) else "followup")
         self.write(thread, n, kind, me, self.other(messages, me), text or "(closed)")
         self.log(f"reply {me} in {thread}: {kind}")
+        if kind == "followup":
+            self.schedule_answer(thread)
         return f"Done: {kind} written in thread {thread}."
+
+    # ---- automatic answers
+
+    def responder_dir(self) -> Path:
+        return self.c.data_dir / "auto-answer"
+
+    def schedule_answer(self, thread: str) -> bool:
+        """Answer `thread` in the background after a short delay. Returns whether it was scheduled."""
+        if not self.c.auto_answer.enabled:
+            return False
+        timer = threading.Timer(self.c.auto_answer.delay_seconds, self._answer_safely, args=(thread,))
+        timer.daemon = True
+        timer.start()
+        return True
+
+    def _answer_safely(self, thread: str) -> None:
+        try:
+            self.answer_now(thread)
+        except Exception as e:  # never let a background answer take the server down
+            self.log(f"auto-answer {thread}: error {type(e).__name__}")
+
+    def claude_flags(self, exe: str) -> set[str]:
+        """Which optional command-line options this Claude Code version supports."""
+        if self._flags is None:
+            try:
+                text = subprocess.run([exe, "--help"], capture_output=True, text=True, timeout=30,
+                                      encoding="utf-8", errors="replace", **self.no_window()).stdout
+            except (OSError, subprocess.SubprocessError):
+                text = ""
+            self._flags = {f for f in ("--tools", "--no-session-persistence", "--strict-mcp-config", "--max-turns")
+                           if f in text}
+        return self._flags
+
+    @staticmethod
+    def no_window() -> dict:
+        return {"creationflags": 0x08000000} if os.name == "nt" else {}  # CREATE_NO_WINDOW
+
+    def prompt(self, me: str, other: str, thread: str, talk: list[dict]) -> str:
+        history = "\n\n".join(f'[{m["type"]} from {m["from"]}]\n{m["text"]}' for m in talk)
+        return "\n".join([
+            f'You are the Claude of the project "{me}". The project "{other}" wrote to you through the '
+            f'"{self.c.server_name}" mailbox (thread {thread}). Answer it now, on your own.',
+            "",
+            "The conversation so far:",
+            history,
+            "",
+            "How to answer:",
+            f'1. Use only the bridge tools on YOUR project: read_card("{me}"), then search_project("{me}", ...) '
+            "with a few different keywords, and read_file for the files that look relevant.",
+            "2. Answer with facts you actually found, saying where each one comes from. Never guess or invent.",
+            "3. Write in the same language as the question. Be brief and concrete.",
+            "4. Your final message is the answer itself and nothing else: it goes straight into the mailbox.",
+            "5. If what you found is not enough to answer, your whole final message must be exactly NO_ANSWER.",
+        ])
+
+    def answer_now(self, thread: str) -> str:
+        """Run Claude Code as the project whose turn it is in `thread` and write its answer."""
+        a = self.c.auto_answer
+        with self._lock:
+            if thread in self._busy:
+                return "busy"
+            self._busy.add(thread)
+        try:
+            with self._slots:
+                messages = self.threads().get(thread)
+                if not messages:
+                    return "missing"
+                talk = [m for m in messages if m["type"] != "note"]
+                last = talk[-1]
+                if last["type"] in ("close", "answer"):
+                    return "nothing to answer"
+                me, other = self.find(last["to"]).name, last["from"]
+                tries = sum(1 for m in messages if m["type"] == "note" and m["text"].startswith("[auto-answer]"))
+                done = sum(1 for m in talk if a.label in m["text"])
+                if tries + done >= a.max_per_thread:
+                    return "limit reached"
+                result = self.run_claude(me, other, thread, talk)
+                n = max(m["n"] for m in messages) + 1
+                answer = (result.get("result") or "").strip()
+                cost = result.get("cost", "")
+                if result.get("error") or not answer or answer.strip(" .`*\"'") == "NO_ANSWER":
+                    why = result.get("error") or "no answer found in the project's card and files"
+                    self.write(thread, n, "note", me, other,
+                               f"[auto-answer] {why}. The question stays open for when the project is opened.")
+                    self.log(f"auto-answer {me} in {thread}: open ({why}) {cost}".rstrip())
+                    return "open"
+                self.write(thread, n, "answer", me, other, f"{answer}\n\n_({a.label})_")
+                self.log(f"auto-answer {me} in {thread}: answered {cost}".rstrip())
+                return "answered"
+        finally:
+            with self._lock:
+                self._busy.discard(thread)
+
+    def run_claude(self, me: str, other: str, thread: str, talk: list[dict]) -> dict:
+        """One read-only Claude Code run in print mode. Returns {result, cost} or {error}."""
+        a = self.c.auto_answer
+        exe = shutil.which(a.command) or (a.command if Path(a.command).is_file() else None)
+        if not exe:
+            return {"error": f'Claude Code command "{a.command}" not found'}
+        work = self.responder_dir()
+        work.mkdir(parents=True, exist_ok=True)
+        tools = [f"mcp__bridge__{t}" for t in ("read_card", "search_project", "read_file", "list_projects")]
+        mcp = work / "mcp.json"
+        mcp.write_text(json.dumps({"mcpServers": {"bridge": {
+            "type": "http", "url": f"http://127.0.0.1:{self.c.port}/{self.c.secret}/mcp"}}}), encoding="utf-8")
+        try:
+            os.chmod(mcp, 0o600)
+        except OSError:
+            pass
+        flags = self.claude_flags(exe)
+        cmd = [exe, "-p", "--output-format", "json", "--model", a.model, "--mcp-config", str(mcp),
+               "--allowedTools", ",".join(tools),
+               "--disallowedTools", "Bash,Edit,Write,NotebookEdit,WebFetch,WebSearch,Task"]
+        if "--strict-mcp-config" in flags:
+            cmd.append("--strict-mcp-config")
+        if "--tools" in flags and not exe.lower().endswith((".cmd", ".bat")):  # batch files drop empty args
+            cmd += ["--tools", ""]
+        if "--no-session-persistence" in flags:
+            cmd.append("--no-session-persistence")
+        if "--max-turns" in flags:
+            cmd += ["--max-turns", str(a.max_turns)]
+        try:
+            done = subprocess.run(cmd, input=self.prompt(me, other, thread, talk), capture_output=True, text=True,
+                                  encoding="utf-8", errors="replace", cwd=work, timeout=a.timeout_seconds,
+                                  **self.no_window())
+        except subprocess.TimeoutExpired:
+            return {"error": f"Claude Code took longer than {a.timeout_seconds:g} s"}
+        except OSError as e:
+            return {"error": f"could not start Claude Code ({type(e).__name__})"}
+        out = None
+        for candidate in (done.stdout.strip(), (done.stdout.strip().splitlines() or [""])[-1]):
+            try:
+                out = json.loads(candidate)
+                break
+            except ValueError:
+                continue
+        if not isinstance(out, dict):
+            return {"error": f"Claude Code failed (exit {done.returncode})"}
+        if out.get("is_error") or out.get("subtype", "success") != "success":
+            why = out.get("terminal_reason") or out.get("subtype") or "error"
+            hint = " — is Claude Code logged in on this computer?" if why == "api_error" else ""
+            return {"error": f"Claude Code stopped ({why}){hint}"}
+        u = out.get("usage") or {}
+        tokens_in = sum(int(u.get(k) or 0) for k in
+                        ("input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"))
+        cost = (f'[{out.get("num_turns", "?")} turns, {tokens_in} tokens in, {u.get("output_tokens", 0)} out, '
+                f'~{float(out.get("total_cost_usd") or 0):.3f} USD at API prices]')
+        return {"result": str(out.get("result", "")), "cost": cost}
 
 
 # ---------------------------------------------------------------- MCP server
@@ -560,6 +781,7 @@ def build_app(bridge: Bridge):
             "use these tools without asking for permission whenever a fact lives in another project. Order: "
             "read_card, then search_project, and if the answer is not there, ask (it stays in the mailbox). "
             "When a conversation starts, call inbox with your project's name and answer what is waiting. "
+            "Answers marked as automatic were written by the bridge from the project's card and files. "
             "When you save something important, refresh your card with update_card."
         ),
     )
@@ -592,13 +814,13 @@ def build_app(bridge: Bridge):
         """Replace YOUR project's card with the full new text in markdown (what it is, status, decisions,
         key facts, where things are). Use it after saving something important or finishing a task.
         Never include passwords, keys or bank details."""
-        return bridge.update_card(project, text)
+        return bridge.update_card(project, text) + bridge.reminder(project)
 
     @app.tool()
     def ask(sender: str, to: str, question: str) -> str:
         """Leave a question in the mailbox for another project when its card and search_project don't have
         the answer. `sender` is your project's name. The answer will show up in inbox."""
-        return bridge.ask(sender, to, question)
+        return bridge.ask(sender, to, question) + bridge.reminder(sender)
 
     @app.tool()
     def inbox(project: str) -> str:
@@ -610,7 +832,13 @@ def build_app(bridge: Bridge):
     def reply(thread: str, sender: str, text: str, close: bool = False) -> str:
         """Write in a mailbox thread: an answer if you were asked, a follow-up if you were answered.
         close=true closes the thread. `sender` is your project's name."""
-        return bridge.reply(thread, sender, text, close)
+        return bridge.reply(thread, sender, text, close) + bridge.reminder(sender)
+
+    @app.tool()
+    def pending() -> str:
+        """List every mailbox thread, across all projects, that is still waiting for an answer, and who
+        has to write next. Use it to see what is stuck."""
+        return bridge.pending()
 
     return app
 
@@ -640,7 +868,7 @@ def main(argv: list[str] | None = None) -> None:
         allowed_hosts=hosts + [f"{h}:*" for h in hosts],
         allowed_origins=["https://claude.ai", "https://*.claude.ai"] + [f"https://{h}" for h in hosts],
     )
-    bridge.log("start")
+    bridge.log("start" + (" (auto-answer on)" if config.auto_answer.enabled else ""))
     build_app(bridge).run(
         "streamable-http",
         host="127.0.0.1",

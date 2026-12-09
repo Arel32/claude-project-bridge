@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.2.0 (2026-12-09)
+
+- New: automatic answers. With `auto_answer` on, about 10 seconds after a question or follow-up arrives the bridge runs Claude Code in print mode as the receiving project, with read-only bridge tools on that project, and writes the answer in the thread (marked as automatic). If it can't find the answer, it leaves a note and the question stays open. Off by default; logs turns and tokens per run
+- New tool: `pending`, every thread still waiting for an answer, across all projects
+- `ask`, `reply` and `update_card` now remind a project when threads are waiting for it
+- The skill checks the inbox again after asking when an automatic answer is on its way
+
 ## 1.1.0 (2026-12-02)
 
 - New: a Claude skill (`skill/project-bridge`) that teaches every project how to use the bridge, with a shared card template and a fallback for when the computer is off
