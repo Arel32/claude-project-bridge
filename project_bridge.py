@@ -32,7 +32,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-__version__ = "1.3.0"
+__version__ = "1.3.1"
 
 HERE = Path(__file__).resolve().parent
 TEXT_EXTENSIONS = {".md", ".txt", ".json", ".csv", ".html", ".css", ".js", ".py", ".tsx", ".ts", ".yaml", ".yml"}
@@ -415,7 +415,8 @@ class Bridge:
 
     def projects(self) -> list[Project]:
         out, seen = [], set()
-        taken = {p.folder.resolve() for p in self.c.projects if p.folder}
+        # A folder already used by a configured project, even as an extra folder, is not a project of its own.
+        taken = {f.resolve() for p in self.c.projects for f in [p.folder, *p.extra_folders] if f}
         roots = [p for p in self.from_roots() if p.folder.resolve() not in taken]
         for p in self.c.projects + roots + self.discovered():
             if slug(p.name) not in seen:
