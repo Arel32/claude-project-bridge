@@ -277,6 +277,9 @@ class BridgeTest(unittest.TestCase):
         self.assertNotIn("_mailbox", names)
         (root / "Brand new").mkdir()
         self.assertIn("Brand new", b.list_projects())
+        (root / "Shop photos").mkdir()
+        b.c.projects[1].extra_folders.append(root / "Shop photos")  # already part of "Bike shop"
+        self.assertNotIn("Shop photos", b.list_projects())
 
     def test_new_project_registers_itself(self):
         b, root = self.roots_bridge()

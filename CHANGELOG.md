@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.3.1 (2026-12-09)
+
+- A subfolder of a projects root that a configured project already uses as an extra folder is no longer listed as a project of its own
+
 ## 1.3.0 (2026-12-09)
 
 - New: `projects_roots`. Every subfolder of these folders is a project, so new projects show up without editing the config. A project that doesn't exist yet gets its folder when it first updates its card or asks something
