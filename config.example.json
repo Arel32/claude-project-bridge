@@ -11,6 +11,17 @@
   "discover_claude_code": true,
   "transcripts_per_project": 3,
 
+  "auto_answer": {
+    "enabled": false,
+    "command": "claude",
+    "model": "sonnet",
+    "delay_seconds": 10,
+    "timeout_seconds": 300,
+    "max_parallel": 2,
+    "max_per_thread": 3,
+    "label": "Automatic answer, written from this project's card and files."
+  },
+
   "projects": [
     {
       "name": "Blog",

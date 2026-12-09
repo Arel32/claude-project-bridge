@@ -16,7 +16,7 @@ Use the connector in this order, and stop as soon as you have the answer:
 1. `read_card(project)`: the project's card (what it is, status, decisions, key facts, where things are) plus the files in its folder.
 2. `read_file(project, path)`: when the card points to a file that has the answer.
 3. `search_project(project, question)`: keyword search across its folder, extra folders and, for Claude Code projects, its memory and chats. Use specific words ("lamp margin 2026", not "how much do we make").
-4. `ask(sender=<this project>, to=<project>, question=...)`: when the answer isn't anywhere. Make the question self-contained. Carry on with what you can and tell the user in one line that the question is waiting.
+4. `ask(sender=<this project>, to=<project>, question=...)`: when the answer isn't anywhere. Make the question self-contained. Carry on with what you can and tell the user in one line that the question is waiting. If the result says the other project will answer on its own, check `inbox(<this project>)` again a minute later in the same conversation and use the answer.
 
 **Before asking the user for a fact, look for it yourself.** If something is missing to finish the job (a cost, a price, a rule), run `search_project` on the projects that could have it, including a notes or vault project, even if the user didn't name them. Only if it isn't anywhere, ask the user, and say where you looked.
 
@@ -29,6 +29,8 @@ When you use the fact, say briefly where it came from ("according to the Pricing
 Call `inbox(<this project>)`. For every thread marked "your turn":
 - If you were asked something: answer with `reply(thread, sender=<this project>, text=...)`, with concrete facts and file paths.
 - If you were answered: use the answer. If it's enough, close the thread with `reply(..., close=true)`; if not, ask a follow-up.
+
+Do the same whenever a tool result says threads are waiting for this project, even in the middle of another task. Answers marked as automatic were written by the bridge from a project's card and files: use them like any other answer.
 
 Don't bring up the mailbox with the user unless something needs their decision.
 

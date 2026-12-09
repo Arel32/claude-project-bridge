@@ -1,7 +1,9 @@
 """Tests for Claude Project Bridge. Run with:  python -m unittest   (or pytest)."""
 
 import json
+import os
 import sys
+import time
 import tempfile
 import unittest
 from pathlib import Path
@@ -159,6 +161,101 @@ class BridgeTest(unittest.TestCase):
     def test_parse_rejects_garbage(self):
         self.assertIsNone(pb.parse_message("no header here"))
         self.assertIsNone(pb.parse_message("---\nthread: a\nn: x\ntype: question\n---\nbody"))
+
+    # ---- automatic answers
+
+    def auto_bridge(self, **extra):
+        cfg = json.loads((self.root / "config.json").read_text(encoding="utf-8"))
+        cfg["auto_answer"] = {"enabled": True, "delay_seconds": 0.05, **extra}
+        (self.root / "auto.json").write_text(json.dumps(cfg), encoding="utf-8")
+        return pb.Bridge(pb.load_config(self.root / "auto.json"))
+
+    def thread_of(self, text):
+        return text.split("thread ")[1].split(")")[0]
+
+    def test_auto_answer_is_off_by_default(self):
+        out = self.bridge.ask("Garden blog", "Bike shop", "Price?")
+        self.assertIn("Check inbox later", out)
+        self.assertFalse(self.bridge.schedule_answer(self.thread_of(out)))
+
+    def test_auto_answer_writes_the_answer(self):
+        b = self.auto_bridge()
+        seen = {}
+
+        def fake(me, other, thread, talk):
+            seen.update(me=me, other=other, question=talk[-1]["text"])
+            return {"result": "The city bike sells for 450 USD (source: card).", "cost": "[3 turns]"}
+
+        b.run_claude = fake
+        out = b.ask("Garden blog", "Bike shop", "What does the city bike cost?")
+        self.assertIn("on its own", out)
+        thread = self.thread_of(out)
+        for _ in range(100):
+            if "your turn" in b.inbox("Garden blog"):
+                break
+            time.sleep(0.05)
+        self.assertEqual(seen, {"me": "Bike shop", "other": "Garden blog", "question": "What does the city bike cost?"})
+        inbox = b.inbox("Garden blog")
+        self.assertIn("your turn", inbox)
+        self.assertIn("450 USD", inbox)
+        self.assertIn("Automatic answer", inbox)
+        self.assertIn("auto-answer Bike shop in " + thread + ": answered [3 turns]",
+                      (self.root / "data" / "activity.log").read_text(encoding="utf-8"))
+        # Already answered: a second run does nothing.
+        self.assertEqual(b.answer_now(thread), "nothing to answer")
+
+    def test_auto_answer_leaves_unknown_questions_open(self):
+        b = self.auto_bridge(delay_seconds=3600)
+        b.run_claude = lambda *args: {"result": "NO_ANSWER", "cost": ""}
+        thread = self.thread_of(b.ask("Garden blog", "Bike shop", "Who is the accountant?"))
+        self.assertEqual(b.answer_now(thread), "open")
+        self.assertIn("your turn", b.inbox("Bike shop"))
+        self.assertIn("[auto-answer]", b.inbox("Garden blog"))
+        self.assertIn("Bike shop has to answer Garden blog", b.pending())
+
+    def test_auto_answer_stops_after_the_limit(self):
+        b = self.auto_bridge(delay_seconds=3600, max_per_thread=2)
+        calls = []
+        b.run_claude = lambda *args: calls.append(1) or {"error": "boom"}
+        thread = self.thread_of(b.ask("Garden blog", "Bike shop", "Anything?"))
+        self.assertEqual(b.answer_now(thread), "open")
+        self.assertEqual(b.answer_now(thread), "open")
+        self.assertEqual(b.answer_now(thread), "limit reached")
+        self.assertEqual(len(calls), 2)
+
+    def test_reminder_and_pending(self):
+        self.assertEqual(self.bridge.reminder("Bike shop"), "")
+        thread = self.thread_of(self.bridge.ask("Garden blog", "Bike shop", "Price?"))
+        self.assertIn("1 mailbox thread(s) waiting", self.bridge.reminder("Bike shop"))
+        self.assertEqual(self.bridge.reminder("Garden blog"), "")
+        self.bridge.reply(thread, "Bike shop", "450", close=True)
+        self.assertIn("Nothing pending", self.bridge.pending())
+
+    def test_auto_answer_config_defaults(self):
+        a = self.auto_bridge().c.auto_answer
+        self.assertTrue(a.enabled)
+        self.assertEqual((a.model, a.max_parallel), ("sonnet", 2))
+
+    @unittest.skipIf(os.name == "nt", "the fake Claude Code below is a POSIX script")
+    def test_run_claude_reads_print_mode_json(self):
+        fake = self.root / "fake-claude"
+        fake.write_text("#!/bin/sh\n"
+                        "if [ \"$1\" = \"--help\" ]; then echo '--tools --no-session-persistence'; exit 0; fi\n"
+                        "cat > /dev/null\n"
+                        "echo \"$@\" > \"$(dirname \"$0\")/args.txt\"\n"
+                        "echo '{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"result\":\"Hi\","
+                        "\"num_turns\":2,\"total_cost_usd\":0.01,\"usage\":{\"input_tokens\":10,\"output_tokens\":5}}'\n",
+                        encoding="utf-8")
+        fake.chmod(0o755)
+        b = self.auto_bridge(command=str(fake))
+        out = b.run_claude("Bike shop", "Garden blog", "t1", [{"type": "question", "from": "Garden blog", "text": "Hi?"}])
+        self.assertEqual(out["result"], "Hi")
+        self.assertIn("2 turns", out["cost"])
+        args = (self.root / "args.txt").read_text(encoding="utf-8")
+        self.assertIn("--no-session-persistence", args)
+        self.assertIn("mcp__bridge__read_card", args)
+        self.assertNotIn("--strict-mcp-config", args)  # not in this fake's --help
+        self.assertFalse(any(p.name == "auto-answer" for p in b.discovered()))
 
 
 if __name__ == "__main__":

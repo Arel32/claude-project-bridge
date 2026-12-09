@@ -88,6 +88,20 @@ Si preferís no usar un skill, agregá esto en tus **preferencias personales** d
 
 > Cuando te diga que otro proyecto tiene una información, o un dato vive en otro proyecto, usá el conector "Mis proyectos" para buscarlo vos sin pedirme nada: primero read_card, después search_project, y si no está, ask (queda en el buzón). Al empezar una charla, llamá a inbox con el nombre de este proyecto y contestá lo pendiente. Cuando guardes algo importante o cierres una tarea, actualizá la ficha de este proyecto con update_card.
 
+### Respuestas automáticas (opcional)
+
+Un proyecto de claude.ai solo funciona con un chat abierto. Por eso, sin esto, una pregunta espera en el buzón hasta que abrís el proyecto destinatario.
+
+Si tenés [Claude Code](https://docs.claude.com/es/docs/claude-code/overview) instalado y con sesión iniciada en la misma computadora, agregá esto a `config.json` y reiniciá el servidor:
+
+```json
+"auto_answer": { "enabled": true, "model": "sonnet", "label": "Respuesta automática, armada con la ficha y los archivos de este proyecto." }
+```
+
+Unos 10 segundos después de que llega una pregunta, el servidor corre Claude Code como el proyecto destinatario. Solo puede usar las herramientas de lectura del conector sobre ese proyecto (ficha, búsqueda, archivos): nada de consola, ni editar archivos, ni web. Si encuentra la respuesta, la escribe en el hilo marcada como automática. Si no, deja una nota y la pregunta queda abierta para cuando abras el proyecto; `pending` te las lista todas juntas.
+
+Cada respuesta es una corrida corta de Claude Code y gasta cupo de tu plan como cualquier otra consulta. En `data/activity.log` queda anotado cuántos pasos y tokens usó cada una. Otras opciones: `delay_seconds` (espera antes de contestar, 10 por defecto), `timeout_seconds` (300), `max_parallel` (cuántas a la vez, 2), `max_per_thread` (intentos por hilo, 3) y `command` (la ruta a Claude Code si no está en el PATH).
+
 ## 9. Que arranque con la computadora
 
 - **Windows:** `powershell -ExecutionPolicy Bypass -File scripts\install-windows-task.ps1` crea una tarea que lo arranca sin ventana al iniciar sesión y lo reinicia si se cae.

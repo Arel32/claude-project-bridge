@@ -88,6 +88,20 @@ If you'd rather not use a skill, add this to your **personal preferences** in cl
 
 > When I say another project has some information, or a fact lives in another project, use the "My Projects" connector to get it yourself without asking me: read_card first, then search_project, and if it isn't there, ask (it stays in the mailbox). At the start of a conversation, call inbox with this project's name and answer what is waiting. When you save something important or finish a task, refresh this project's card with update_card.
 
+### Automatic answers (optional)
+
+A claude.ai project only works while one of its chats is open, so without this a question waits in the mailbox until you open the project it was sent to.
+
+If [Claude Code](https://docs.claude.com/en/docs/claude-code/overview) is installed and logged in on the same computer, add this to `config.json` and restart the server:
+
+```json
+"auto_answer": { "enabled": true, "model": "sonnet" }
+```
+
+About 10 seconds after a question arrives, the server runs Claude Code as the receiving project. It can only use the bridge's reading tools on that project (card, search, files): no shell, no file editing, no web. If it finds the answer, it writes it in the thread, marked as automatic. If not, it leaves a note and the question stays open for when you open the project; `pending` lists all of them.
+
+Each answer is one short Claude Code run and counts against your plan like any other request. `data/activity.log` records the turns and tokens of every run. Other options: `delay_seconds` (wait before answering, default 10), `timeout_seconds` (300), `max_parallel` (how many at once, 2), `max_per_thread` (attempts per thread, 3), `label` (the line added to automatic answers) and `command` (the path to Claude Code if it isn't on your PATH).
+
 ## 9. Start it with your computer
 
 - **Windows:** `powershell -ExecutionPolicy Bypass -File scripts\install-windows-task.ps1` creates a task that starts the bridge with no window when you sign in, and restarts it if it stops.
