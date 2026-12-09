@@ -11,6 +11,10 @@
   "discover_claude_code": true,
   "transcripts_per_project": 3,
 
+  "projects_roots": [
+    { "folder": "~/ProjectBridge", "card": "_card.md" }
+  ],
+
   "auto_answer": {
     "enabled": false,
     "command": "claude",

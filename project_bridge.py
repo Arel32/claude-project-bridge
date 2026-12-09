@@ -32,7 +32,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-__version__ = "1.2.0"
+__version__ = "1.3.0"
 
 HERE = Path(__file__).resolve().parent
 TEXT_EXTENSIONS = {".md", ".txt", ".json", ".csv", ".html", ".css", ".js", ".py", ".tsx", ".ts", ".yaml", ".yml"}
@@ -215,6 +215,15 @@ class Project:
 
 
 @dataclass
+class ProjectsRoot:
+    """A folder whose subfolders are projects, so new projects show up without editing the config."""
+    folder: Path
+    card: str = "_card.md"
+    depth: int = 3
+    skip_prefixes: tuple[str, ...] = ("_", ".")
+
+
+@dataclass
 class AutoAnswer:
     """Answer mailbox questions on their own: a few seconds after a question arrives, the bridge runs
     Claude Code in print mode as the receiving project, with read-only access to that project."""
@@ -243,6 +252,7 @@ class Config:
     transcripts_per_project: int = 3
     data_dir: Path = HERE / "data"
     projects: list[Project] = field(default_factory=list)
+    projects_roots: list[ProjectsRoot] = field(default_factory=list)
     auto_answer: AutoAnswer = field(default_factory=AutoAnswer)
 
 
@@ -270,6 +280,15 @@ def load_config(path: Path) -> Config:
             extra_folders=[where(x, None) for x in item.get("extra_folders", [])],
             claude_code_folder=where(item.get("claude_code_folder"), None),
         ))
+    roots = []
+    for item in raw.get("projects_roots", []):
+        item = {"folder": item} if isinstance(item, str) else item
+        roots.append(ProjectsRoot(
+            folder=where(item["folder"], None),
+            card=str(item.get("card", "_card.md")),
+            depth=int(item.get("depth", 3)),
+            skip_prefixes=tuple(item.get("skip_prefixes", ["_", "."])),
+        ))
     a = raw.get("auto_answer") or {}
     defaults = AutoAnswer()
     auto = AutoAnswer(
@@ -296,6 +315,7 @@ def load_config(path: Path) -> Config:
         transcripts_per_project=int(raw.get("transcripts_per_project", 3)),
         data_dir=where(raw.get("data_dir"), base / "data"),
         projects=projects,
+        projects_roots=roots,
         auto_answer=auto,
     )
 
@@ -315,6 +335,7 @@ class Bridge:
         self._busy: set[str] = set()       # threads being answered right now
         self._lock = threading.Lock()
         self._flags: set[str] | None = None  # options this Claude Code version understands
+        self._scopes: dict[str, str] = {}   # token of a running automatic answer -> the only project it may read
 
     def chat_chunks(self, path: Path) -> list[dict]:
         """Every user/Claude message of a whole transcript, parsed incrementally and kept in memory."""
@@ -377,25 +398,57 @@ class Bridge:
                 found.append(Project(name=cwd.name or str(cwd), claude_code_folder=cwd, card_editable=False))
         return found
 
+    def from_roots(self) -> list[Project]:
+        """Every subfolder of a projects root is a project named after the folder."""
+        found: list[Project] = []
+        for r in self.c.projects_roots:
+            if not r.folder or not r.folder.is_dir():
+                continue
+            try:
+                subs = sorted(d for d in r.folder.iterdir() if d.is_dir())
+            except OSError:
+                continue
+            for d in subs:
+                if not d.name.startswith(r.skip_prefixes):
+                    found.append(Project(name=d.name, folder=d, card=r.card, depth=r.depth))
+        return found
+
     def projects(self) -> list[Project]:
         out, seen = [], set()
-        for p in self.c.projects + self.discovered():
+        taken = {p.folder.resolve() for p in self.c.projects if p.folder}
+        roots = [p for p in self.from_roots() if p.folder.resolve() not in taken]
+        for p in self.c.projects + roots + self.discovered():
             if slug(p.name) not in seen:
                 seen.add(slug(p.name))
                 out.append(p)
         return out
 
-    def find(self, name: str) -> Project:
+    def find(self, name: str, register: bool = False) -> Project:
         s = slug(name)
         everyone = self.projects()
         for p in everyone:
             if slug(p.name) == s:
                 return p
+        if register:
+            made = self.register(name)
+            if made:
+                return made
         for p in everyone:
             a = slug(p.name)
             if s and (s in a or a in s):
                 return p
         raise ValueError(f'Unknown project "{name}". Call list_projects to see the names.')
+
+    def register(self, name: str) -> Project | None:
+        """Create the folder of a new project in the first projects root, so it joins the list."""
+        clean = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "", name).strip().strip(".")
+        if not self.c.projects_roots or not clean or clean.startswith(self.c.projects_roots[0].skip_prefixes):
+            return None
+        r = self.c.projects_roots[0]
+        folder = r.folder / clean
+        folder.mkdir(parents=True, exist_ok=True)
+        self.log(f"register {clean}")
+        return Project(name=clean, folder=folder, card=r.card, depth=r.depth)
 
     def claude_code_dir(self, folder: Path) -> Path:
         return self.c.claude_home / "projects" / re.sub(r"[^A-Za-z0-9]", "-", str(folder))
@@ -479,7 +532,7 @@ class Bridge:
     # ---- tools: writing
 
     def update_card(self, project: str, text: str) -> str:
-        p = self.find(project)
+        p = self.find(project, register=True)
         if not p.folder or not p.card_editable:
             raise ValueError(f'The card of "{p.name}" is read-only.')
         p.folder.mkdir(parents=True, exist_ok=True)
@@ -578,7 +631,7 @@ class Bridge:
         return "\n".join(rows) or "Nothing pending: every thread is answered or closed."
 
     def ask(self, sender: str, to: str, question: str) -> str:
-        sender = self.find(sender).name
+        sender = self.find(sender, register=True).name
         target = self.find(to)
         thread = f"{datetime.now(self.zone):%Y%m%d-%H%M}-{random.randint(0, 0xffff):04x}"
         self.write(thread, 1, "question", sender, target.name, question)
@@ -620,6 +673,19 @@ class Bridge:
         return f"Done: {kind} written in thread {thread}."
 
     # ---- automatic answers
+
+    def scope(self, headers) -> str | None:
+        """The only project a request may read, when it comes from an automatic answer."""
+        token = (headers or {}).get("x-bridge-scope") if headers is not None else None
+        if not token:
+            return None
+        if token not in self._scopes:
+            raise ValueError("This automatic answer has ended.")
+        return self._scopes[token]
+
+    def check_scope(self, scope: str | None, project: str) -> None:
+        if scope is not None and slug(self.find(project).name) != slug(scope):
+            raise ValueError(f'An automatic answer can only read its own project, "{scope}".')
 
     def responder_dir(self) -> Path:
         return self.c.data_dir / "auto-answer"
@@ -719,10 +785,13 @@ class Bridge:
             return {"error": f'Claude Code command "{a.command}" not found'}
         work = self.responder_dir()
         work.mkdir(parents=True, exist_ok=True)
-        tools = [f"mcp__bridge__{t}" for t in ("read_card", "search_project", "read_file", "list_projects")]
-        mcp = work / "mcp.json"
+        tools = [f"mcp__bridge__{t}" for t in ("read_card", "search_project", "read_file")]
+        token = secrets.token_urlsafe(24)
+        self._scopes[token] = me
+        mcp = work / f"mcp-{token[:8]}.json"
         mcp.write_text(json.dumps({"mcpServers": {"bridge": {
-            "type": "http", "url": f"http://127.0.0.1:{self.c.port}/{self.c.secret}/mcp"}}}), encoding="utf-8")
+            "type": "http", "url": f"http://127.0.0.1:{self.c.port}/{self.c.secret}/mcp",
+            "headers": {"X-Bridge-Scope": token}}}}), encoding="utf-8")
         try:
             os.chmod(mcp, 0o600)
         except OSError:
@@ -747,6 +816,12 @@ class Bridge:
             return {"error": f"Claude Code took longer than {a.timeout_seconds:g} s"}
         except OSError as e:
             return {"error": f"could not start Claude Code ({type(e).__name__})"}
+        finally:
+            self._scopes.pop(token, None)
+            try:
+                mcp.unlink()
+            except OSError:
+                pass
         out = None
         for candidate in (done.stdout.strip(), (done.stdout.strip().splitlines() or [""])[-1]):
             try:
@@ -771,7 +846,20 @@ class Bridge:
 # ---------------------------------------------------------------- MCP server
 
 def build_app(bridge: Bridge):
-    from mcp.server.mcpserver import MCPServer
+    from mcp.server.mcpserver import Context, MCPServer
+
+    globals()["Context"] = Context  # the tool annotations below are strings and are resolved here
+
+    def scope(ctx) -> str | None:
+        try:
+            headers = ctx.request_context.request.headers
+        except Exception:
+            headers = None
+        return bridge.scope(headers)
+
+    def own_only(ctx) -> None:
+        if scope(ctx) is not None:
+            raise ValueError("An automatic answer can only read its own project.")
 
     name = bridge.c.server_name
     app = MCPServer(
@@ -787,57 +875,66 @@ def build_app(bridge: Bridge):
     )
 
     @app.tool()
-    def list_projects() -> str:
+    def list_projects(ctx: Context) -> str:
         """List the projects that can be consulted."""
+        own_only(ctx)
         return bridge.list_projects()
 
     @app.tool()
-    def read_card(project: str) -> str:
+    def read_card(project: str, ctx: Context) -> str:
         """Return a project's card (what it is, status, key facts, where things are) plus the files in its
         folder, which read_file can open. The first step to learn what another project knows."""
+        bridge.check_scope(scope(ctx), project)
         return bridge.read_card(project)
 
     @app.tool()
-    def search_project(project: str, question: str) -> str:
+    def search_project(project: str, question: str, ctx: Context) -> str:
         """Search everything a project already knows about a question: its card and folder, extra folders
         and, for Claude Code projects, its memory, CLAUDE.md and latest chats. Returns the best fragments
         with their source."""
+        bridge.check_scope(scope(ctx), project)
         return bridge.search_project(project, question)
 
     @app.tool()
-    def read_file(project: str, path: str) -> str:
+    def read_file(project: str, path: str, ctx: Context) -> str:
         """Read a text file from a project's folder, using the path exactly as read_card lists it."""
+        bridge.check_scope(scope(ctx), project)
         return bridge.read_file(project, path)
 
     @app.tool()
-    def update_card(project: str, text: str) -> str:
+    def update_card(project: str, text: str, ctx: Context) -> str:
         """Replace YOUR project's card with the full new text in markdown (what it is, status, decisions,
         key facts, where things are). Use it after saving something important or finishing a task.
         Never include passwords, keys or bank details."""
+        own_only(ctx)
         return bridge.update_card(project, text) + bridge.reminder(project)
 
     @app.tool()
-    def ask(sender: str, to: str, question: str) -> str:
+    def ask(sender: str, to: str, question: str, ctx: Context) -> str:
         """Leave a question in the mailbox for another project when its card and search_project don't have
         the answer. `sender` is your project's name. The answer will show up in inbox."""
+        own_only(ctx)
         return bridge.ask(sender, to, question) + bridge.reminder(sender)
 
     @app.tool()
-    def inbox(project: str) -> str:
+    def inbox(project: str, ctx: Context) -> str:
         """Show a project's mailbox threads: what it has to answer and what it is waiting for.
         Call it at the start of a conversation with your project's name."""
+        own_only(ctx)
         return bridge.inbox(project)
 
     @app.tool()
-    def reply(thread: str, sender: str, text: str, close: bool = False) -> str:
+    def reply(thread: str, sender: str, text: str, close: bool = False, *, ctx: Context) -> str:
         """Write in a mailbox thread: an answer if you were asked, a follow-up if you were answered.
         close=true closes the thread. `sender` is your project's name."""
+        own_only(ctx)
         return bridge.reply(thread, sender, text, close) + bridge.reminder(sender)
 
     @app.tool()
-    def pending() -> str:
+    def pending(ctx: Context) -> str:
         """List every mailbox thread, across all projects, that is still waiting for an answer, and who
         has to write next. Use it to see what is stuck."""
+        own_only(ctx)
         return bridge.pending()
 
     return app
